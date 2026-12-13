@@ -1,0 +1,26 @@
+# Lokale Arbeits- und Backup-Dateien
+local_backups/
+*.bak
+
+# Generierte Ausgabebilder (werden auf den Orphan-Branch 'images' publiziert)
+images/
+output/
+test_output*.png
+
+# Kindle-Logs und Laufzeitdateien (enthalten ggf. lokale LAN-IPs)
+log.txt
+log_*.txt
+*.log
+pool.ntp.org
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Betriebssystem-Artefakte
+.DS_Store
+._*
+Thumbs.db

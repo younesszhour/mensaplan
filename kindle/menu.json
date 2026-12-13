@@ -1,0 +1,28 @@
+{
+    "items": [
+        {
+            "name": "Mensa-Display starten",
+            "priority": 0,
+            "action": "/mnt/us/extensions/mensaplan/bin/launch.sh",
+            "params": ""
+        },
+        {
+            "name": "Mensa-Display stoppen",
+            "priority": 1,
+            "action": "/mnt/us/extensions/mensaplan/bin/stop.sh",
+            "params": ""
+        },
+        {
+            "name": "System-Log anzeigen",
+            "priority": 2,
+            "action": "/mnt/us/extensions/mensaplan/bin/show_log.sh",
+            "params": ""
+        },
+        {
+            "name": "Mensa-Simulator (Test)",
+            "priority": 3,
+            "action": "/mnt/us/extensions/mensaplan/bin/launch_sim.sh",
+            "params": ""
+        }
+    ]
+}
