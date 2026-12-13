@@ -184,8 +184,11 @@ class MensaParserTests(unittest.TestCase):
         font_css = load_embedded_font_css()
         rendered = build_moritz_html(moritz, font_css)
         self.assertIn('<div class="bleed-header">MORITZ</div>', rendered)
-        self.assertIn("MORITZ &middot; 14.12. – 18.12.", rendered)
-        self.assertIn("Winter-Closing &amp; Finale:", rendered)
+        self.assertIn('<div class="day-col">MO</div>', rendered)
+        self.assertIn('<div class="day-col">FR</div>', rendered)
+        self.assertIn("ABENDMENSA &middot; 14.12. – 18.12.", rendered)
+        self.assertIn('<div class="dish-title">WINTER-CLOSING &amp; FINALE</div>', rendered)
+        self.assertIn("text-wrap: balance;", rendered)
         self.assertNotIn("5,00 Euro", rendered)
 
     def test_validate_moritz_allows_pause_with_container_but_rejects_missing_container(self) -> None:

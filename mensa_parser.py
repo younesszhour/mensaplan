@@ -57,7 +57,17 @@ DAY_METRICS: dict[str, dict[str, int]] = {
     "Samstag": {"size": 240, "top": -15, "left": -10},
 }
 
-MORITZ_HEADER_METRICS: dict[str, int] = {"size": 240, "top": -15, "left": -10}
+MORITZ_HEADER_METRICS: dict[str, int] = {"size": 170, "top": -12, "left": -8}
+
+MORITZ_DAY_SHORT: dict[str, str] = {
+    "Montag": "MO",
+    "Dienstag": "DI",
+    "Mittwoch": "MI",
+    "Donnerstag": "DO",
+    "Freitag": "FR",
+    "Samstag": "SA",
+    "Sonntag": "SO",
+}
 
 # Erkennt Hauptgerichte wie "Essen 1", "Essen 2", "Essen 3" (bzw. historisch "Essen A/B/C")
 MAIN_MEAL_HEADING_RE = re.compile(r"^(Essen\s+(?:[1-9]|[A-Z]))\b", re.IGNORECASE)
@@ -122,7 +132,57 @@ async () => {{
 
 
 FIT_CONTENT_JS = make_fit_content_js(52, 34)
-FIT_MORITZ_JS = make_fit_content_js(36, 22)
+FIT_MORITZ_JS = """
+async () => {
+    await document.fonts.ready;
+    const content = document.querySelector('.content');
+    const meals = Array.from(document.querySelectorAll('.meal-text'));
+    const rows = Array.from(document.querySelectorAll('.day-row'));
+    if (!content || meals.length === 0) {
+        return { fontSize: 31, scaled: false };
+    }
+
+    const countLines = (el) => {
+        const lh = parseFloat(getComputedStyle(el).lineHeight);
+        return lh > 0 ? Math.max(1, Math.round(el.getBoundingClientRect().height / lh)) : 1;
+    };
+
+    let bestSize = 31;
+    let bestTotal = meals.map(countLines).reduce((a, b) => a + b, 0);
+
+    // Stufe 1: Sanfter 1-Zeilen-Retter (31 -> max 28px), nur wenn Zeilen eingespart werden
+    if (bestTotal > meals.length) {
+        for (const candidate of [30, 29, 28]) {
+            for (const el of meals) {
+                el.style.fontSize = candidate + 'px';
+            }
+            const total = meals.map(countLines).reduce((a, b) => a + b, 0);
+            if (total < bestTotal) {
+                bestTotal = total;
+                bestSize = candidate;
+            }
+        }
+        for (const el of meals) {
+            el.style.fontSize = bestSize + 'px';
+        }
+    }
+
+    // Stufe 2: Überlaufschutz für Extremfälle (Container- oder Zeilen-Überlauf -> bis min 22px)
+    const hasOverflow = () =>
+        content.scrollHeight > content.clientHeight ||
+        rows.some((r) => r.scrollHeight > r.clientHeight + 2);
+
+    let size = bestSize;
+    while (hasOverflow() && size > 22) {
+        size -= 2;
+        for (const el of meals) {
+            el.style.fontSize = size + 'px';
+        }
+    }
+
+    return { fontSize: size, scaled: size !== 31 };
+}
+"""
 
 
 @dataclass
@@ -520,10 +580,10 @@ def build_day_html(day_menu: DayMenu, font_css: str) -> str:
 
 
 def build_moritz_html(moritz_menu: MoritzWeekMenu, font_css: str) -> str:
-    """Erzeugt das minimale 1-Seiten-Wochenlayout für die Abendmensa ('MORITZ', Mo–Fr)."""
+    """Erzeugt das 1-Seiten-Wochenlayout für die Abendmensa ('MORITZ', Mo–Fr, Entwurf 9)."""
     metrics = MORITZ_HEADER_METRICS
     date_range = moritz_menu.date_range_label
-    footer_text = f"MORITZ &middot; {html.escape(date_range)}" if date_range else "MORITZ"
+    footer_text = f"ABENDMENSA &middot; {html.escape(date_range)}" if date_range else "ABENDMENSA"
 
     if not moritz_menu.entries:
         entries_html = (
@@ -532,27 +592,22 @@ def build_moritz_html(moritz_menu: MoritzWeekMenu, font_css: str) -> str:
     else:
         blocks = []
         for entry in moritz_menu.entries[:MAX_MORITZ_DAYS]:
-            label_raw = (
-                f"{entry.day_name} · {entry.date_label}"
-                if entry.date_label
-                else entry.day_name
-            )
-            safe_label = html.escape(label_raw)
-            safe_title = html.escape(entry.title)
+            short_day = MORITZ_DAY_SHORT.get(entry.day_name, entry.day_name[:2].upper())
+            safe_day = html.escape(short_day)
+            safe_title = html.escape(entry.title.upper())
             safe_desc = html.escape(entry.description)
 
-            if safe_title and safe_desc:
-                meal_inner = f'<span class="meal-title">{safe_title}:</span> {safe_desc}'
-            elif safe_title:
-                meal_inner = f'<span class="meal-title">{safe_title}</span>'
-            else:
-                meal_inner = safe_desc
+            title_html = f'<div class="dish-title">{safe_title}</div>' if safe_title else ""
+            desc_html = f'<p class="meal-text">{safe_desc}</p>' if safe_desc else ""
 
             blocks.append(
                 f"""
-                <div class="dish-block">
-                    <div class="label">{safe_label}</div>
-                    <p class="meal-text">{meal_inner}</p>
+                <div class="day-row">
+                    <div class="day-col">{safe_day}</div>
+                    <div class="meal-col">
+                        {title_html}
+                        {desc_html}
+                    </div>
                 </div>
                 """
             )
@@ -565,17 +620,20 @@ def build_moritz_html(moritz_menu: MoritzWeekMenu, font_css: str) -> str:
     <style>
         {font_css}
 
+        * {{
+            box-sizing: border-box;
+        }}
+
         body {{
             margin: 0;
             padding: 0;
             width: {VIEWPORT_WIDTH}px;
             height: {VIEWPORT_HEIGHT}px;
             background-color: #ffffff;
-            color: #111111;
+            color: #000000;
             font-family: 'Outfit', -apple-system, sans-serif;
             display: flex;
             flex-direction: column;
-            box-sizing: border-box;
             position: relative;
             overflow: hidden;
         }}
@@ -587,7 +645,7 @@ def build_moritz_html(moritz_menu: MoritzWeekMenu, font_css: str) -> str:
             font-size: {metrics['size']}px;
             font-weight: 800;
             color: #e5e5e5;
-            letter-spacing: -10px;
+            letter-spacing: -8px;
             line-height: 0.8;
             text-transform: uppercase;
             margin: 0;
@@ -603,51 +661,79 @@ def build_moritz_html(moritz_menu: MoritzWeekMenu, font_css: str) -> str:
             min-height: 0;
             display: flex;
             flex-direction: column;
-            justify-content: space-evenly;
-            gap: 10px;
-            padding: 170px 90px 56px 90px;
-            box-sizing: border-box;
+            padding: 140px 40px 48px 24px;
             overflow: hidden;
+        }}
+
+        .day-row {{
+            flex: 1 1 0;
+            min-height: 0;
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 20px;
+            border-bottom: 2px solid #e6e6e6;
+            padding: 6px 0;
+        }}
+
+        .day-row:last-child {{
+            border-bottom: none;
+        }}
+
+        .day-col {{
+            width: 172px;
+            flex-shrink: 0;
+            font-size: 108px;
+            font-weight: 800;
+            color: #e5e5e5;
+            line-height: 0.82;
+            letter-spacing: -4px;
+            text-transform: uppercase;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+        }}
+
+        .meal-col {{
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }}
+
+        .dish-title {{
+            font-size: 44px;
+            font-weight: 600;
+            color: #383838;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+            line-height: 1.08;
+            margin-bottom: 5px;
+        }}
+
+        .meal-text {{
+            margin: 0;
+            font-size: 31px;
+            font-weight: 400;
+            line-height: 1.24;
+            color: #1f1f1f;
+            text-wrap: balance;
         }}
 
         .footer-tag {{
             position: absolute;
-            bottom: 15px;
-            left: 90px;
-            right: 90px;
+            bottom: 12px;
+            left: 44px;
+            right: 44px;
             text-align: center;
-            font-size: 22px;
+            font-size: 20px;
             font-weight: 400;
             color: #666666;
             text-transform: uppercase;
             letter-spacing: 6px;
             z-index: 2;
-        }}
-
-        .dish-block {{
-            display: flex;
-            flex-direction: column;
-        }}
-
-        .label {{
-            font-size: 23px;
-            font-weight: 300;
-            color: #555555;
-            text-transform: uppercase;
-            letter-spacing: 3px;
-            margin-bottom: 4px;
-        }}
-
-        .meal-text {{
-            font-size: 36px;
-            font-weight: 400;
-            line-height: 1.28;
-            margin: 0;
-            color: #000000;
-        }}
-
-        .meal-title {{
-            font-weight: 600;
         }}
 
         .empty-message {{
