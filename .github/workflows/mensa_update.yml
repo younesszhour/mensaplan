@@ -46,7 +46,7 @@ jobs:
           OUT_DIR="$(mktemp -d)"
           python mensa_parser.py --output-dir "$OUT_DIR"
 
-          for img in montag.png dienstag.png mittwoch.png donnerstag.png freitag.png samstag.png wochenende.png; do
+          for img in montag.png dienstag.png mittwoch.png donnerstag.png freitag.png samstag.png wochenende.png abendmensa.png; do
             if [ ! -s "$OUT_DIR/$img" ]; then
               echo "FEHLER: Ausgabedatei fehlt oder ist leer: $img" >&2
               exit 1

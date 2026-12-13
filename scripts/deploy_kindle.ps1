@@ -60,7 +60,7 @@ foreach ($Junk in $JunkFiles) {
 # 3. Optional: Aktuelle Wochenbilder direkt vom 'images'-Branch vorab auf den Kindle laden
 if ($SyncImages) {
     $ImgDir = Join-Path $TargetDir "images"
-    $Images = @("montag.png", "dienstag.png", "mittwoch.png", "donnerstag.png", "freitag.png", "samstag.png", "wochenende.png")
+    $Images = @("montag.png", "dienstag.png", "mittwoch.png", "donnerstag.png", "freitag.png", "samstag.png", "wochenende.png", "abendmensa.png")
     $Ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     foreach ($Img in $Images) {
         $Url = "${ImageBaseUrl}/${Img}?t=${Ts}"

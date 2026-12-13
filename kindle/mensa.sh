@@ -1,5 +1,10 @@
 #!/bin/sh
 
+MODE="${1:-tagesmensa}"
+if [ "$MODE" != "abendmensa" ]; then
+    MODE="tagesmensa"
+fi
+
 BASE_DIR="/mnt/us/extensions/mensaplan"
 IMG_DIR="$BASE_DIR/images"
 LOG_FILE="$BASE_DIR/log.txt"
@@ -7,6 +12,7 @@ PID_FILE="/tmp/mensa_display.pid"
 NTP_CONF="/tmp/mensa_ntp.conf"
 REPO_URL="https://raw.githubusercontent.com/younesszhour/mensaplan/images"
 WAKE_BUFFER=10
+MAX_RTC_SLEEP=86400
 
 mkdir -p "$IMG_DIR"
 echo "$$" > "$PID_FILE"
@@ -27,7 +33,7 @@ get_battery_info() {
 }
 
 log_status() {
-    echo "$(date +'%Y-%m-%d %H:%M:%S'): $1"
+    echo "$(date +'%Y-%m-%d %H:%M:%S') [$MODE]: $1"
 }
 
 trim_log() {
@@ -77,8 +83,9 @@ EOF
     rm -f "$NTP_CONF"
 }
 
-# Atomarer Download aller 7 Wochenbilder (0 = Erfolg, 1 = Fehler)
+# Atomarer Download der fuer den aktiven Modus benoetigten PNGs (0 = Erfolg, 1 = Fehler)
 download_images() {
+    screen_dirty=1
     log_status "Starte Download-Prozess (Akku: $(get_battery_info))..."
     if ! wifi_ctrl on; then
         eips 10 14 "Kein WLAN verfuegbar!"
@@ -92,7 +99,15 @@ download_images() {
     ts=$(date +%s)
     success_count=0
 
-    for img in montag.png dienstag.png mittwoch.png donnerstag.png freitag.png samstag.png wochenende.png; do
+    if [ "$MODE" = "abendmensa" ]; then
+        img_list="abendmensa.png wochenende.png"
+        expected_count=2
+    else
+        img_list="montag.png dienstag.png mittwoch.png donnerstag.png freitag.png samstag.png wochenende.png"
+        expected_count=7
+    fi
+
+    for img in $img_list; do
         tmp_file="$IMG_DIR/${img}.tmp"
         rm -f "$tmp_file"
         wget --user-agent="Mozilla/5.0" --timeout=30 --tries=3 --no-check-certificate -O "$tmp_file" "${REPO_URL}/${img}?t=${ts}"
@@ -113,13 +128,13 @@ download_images() {
 
     wifi_ctrl off
 
-    if [ "$success_count" -eq 7 ]; then
-        log_status "Alle 7 Bilder erfolgreich aktualisiert."
+    if [ "$success_count" -eq "$expected_count" ]; then
+        log_status "Alle $expected_count Bilder erfolgreich aktualisiert."
         eips 10 14 "Download erfolgreich."
         sleep 2
         return 0
     else
-        log_status "Download unvollstaendig ($success_count/7 erfolgreich)."
+        log_status "Download unvollstaendig ($success_count/$expected_count erfolgreich)."
         eips 10 14 "Fehler beim Download!"
         sleep 2
         return 1
@@ -142,6 +157,21 @@ get_current_target_image() {
     hour=$(date +%H)
     hour=${hour#0}
 
+    if [ "$MODE" = "abendmensa" ]; then
+        # Abendmensa (Moritz): Sonntag ab 06:00 bis Freitag 20:59 -> abendmensa.png, sonst wochenende.png
+        if [ "$day" -eq 7 ]; then
+            if [ "$hour" -ge 6 ]; then echo "abendmensa.png"; else echo "wochenende.png"; fi
+        elif [ "$day" -eq 6 ]; then
+            echo "wochenende.png"
+        elif [ "$day" -eq 5 ] && [ "$hour" -ge 21 ]; then
+            echo "wochenende.png"
+        else
+            echo "abendmensa.png"
+        fi
+        return
+    fi
+
+    # Tagesmensa (Zentralmensa)
     if [ "$day" -eq 7 ]; then
         if [ "$hour" -ge 6 ]; then echo "montag.png"; else echo "wochenende.png"; fi
     elif [ "$day" -eq 6 ]; then
@@ -168,7 +198,7 @@ get_current_target_image() {
     fi
 }
 
-# Berechnet Sekunden bis zum naechsten regulären Wechsel (+ WAKE_BUFFER gegen verfrühtes RTC-Wakeup)
+# Berechnet Sekunden bis zum naechsten Anzeige-/Download-Wechsel (+ WAKE_BUFFER)
 calc_standard_sleep() {
     day=$(date +%u)
     hour=$(date +%H)
@@ -181,6 +211,28 @@ calc_standard_sleep() {
 
     curr_sec=$((hour * 3600 + min * 60 + sec))
 
+    if [ "$MODE" = "abendmensa" ]; then
+        if [ "$day" -eq 7 ] && [ "$hour" -lt 6 ]; then
+            echo $((6 * 3600 - curr_sec + WAKE_BUFFER))
+        elif [ "$day" -eq 6 ]; then
+            echo $((86400 - curr_sec + 6 * 3600 + WAKE_BUFFER))
+        elif [ "$day" -eq 5 ] && [ "$hour" -ge 21 ]; then
+            echo $((86400 - curr_sec + 86400 + 6 * 3600 + WAKE_BUFFER))
+        elif [ "$day" -eq 7 ]; then
+            # Sonntag >= 06:00 -> bis Freitag 21:00 Uhr
+            echo $((86400 - curr_sec + 4 * 86400 + 21 * 3600 + WAKE_BUFFER))
+        elif [ "$day" -eq 5 ]; then
+            # Freitag < 21:00 -> bis Freitag 21:00 Uhr
+            echo $((21 * 3600 - curr_sec + WAKE_BUFFER))
+        else
+            # Montag (1) bis Donnerstag (4) -> bis Freitag 21:00 Uhr
+            rem_days=$((4 - day))
+            echo $((86400 - curr_sec + rem_days * 86400 + 21 * 3600 + WAKE_BUFFER))
+        fi
+        return
+    fi
+
+    # Tagesmensa
     if [ "$day" -eq 6 ] && [ "$hour" -ge 15 ]; then
         rem_sat=$((86400 - curr_sec))
         echo $((rem_sat + 6 * 3600 + WAKE_BUFFER))
@@ -215,7 +267,15 @@ lipc-set-prop com.lab126.pmond stop blanket >/dev/null 2>&1
 light_off
 wifi_ctrl off
 eips -c
-eips 10 10 "MENSA DISPLAY V3.0"
+if [ "$MODE" = "abendmensa" ]; then
+    eips 10 10 "MENSA DISPLAY V3.1 (MORITZ)"
+else
+    eips 10 10 "MENSA DISPLAY V3.1 (TAG)"
+fi
+
+screen_dirty=1
+last_shown_img=""
+had_overlay=0
 
 log_status "Initialer Download bei App-Start..."
 eips 10 12 "Lade aktuelle Plaene..."
@@ -256,7 +316,15 @@ while true; do
     fi
 
     current_img=$(get_current_target_image)
-    show_image "$current_img"
+    if [ "$screen_dirty" -eq 1 ] || [ "$had_overlay" -eq 1 ] || [ "$current_img" != "$last_shown_img" ]; then
+        show_image "$current_img"
+        last_shown_img="$current_img"
+        screen_dirty=0
+        had_overlay=0
+    else
+        log_status "Anzeige unveraendert ($current_img), ueberspringe E-Ink-Refresh."
+        light_off
+    fi
 
     # Schlafdauer bestimmen
     day=$(date +%u)
@@ -272,13 +340,19 @@ while true; do
         log_status "Wochen-Download noch offen. Retry in 1h."
         eips 2 0 "Offline - Retry in 1h"
         light_off
+        had_overlay=1
         sleep_seconds=3600
-    elif [ "$sync_pending" -eq 0 ] && [ "$day" -eq 7 ] && [ "$hour" -ge 6 ]; then
-        # Sonntags nach erfolgreichem Sync direkt bis Montag 15:00 Uhr schlafen
+    elif [ "$MODE" = "tagesmensa" ] && [ "$sync_pending" -eq 0 ] && [ "$day" -eq 7 ] && [ "$hour" -ge 6 ]; then
+        # Tagesmensa: Sonntags nach Sync Ziel Montag 15:00 Uhr
         sleep_seconds=$((86400 - curr_sec + 15 * 3600 + WAKE_BUFFER))
     else
-        # Regulärer Wechsel (bei sync_pending=1 erfolgt beim nächsten 15:00-Aufwachen automatisch ein neuer Versuch)
         sleep_seconds=$(calc_standard_sleep)
+    fi
+
+    # RTC-Sicherheitsobergrenze: maximal 24h am Stueck schlafen (Zwischen-Wakeup ohne E-Ink-Flash/WLAN)
+    if [ -n "$sleep_seconds" ] && [ "$sleep_seconds" -gt "$MAX_RTC_SLEEP" ]; then
+        log_status "Begrenze RTC-Schlaf von ${sleep_seconds}s auf ${MAX_RTC_SLEEP}s (24h-Intervall)."
+        sleep_seconds=$MAX_RTC_SLEEP
     fi
 
     if [ -z "$sleep_seconds" ] || [ "$sleep_seconds" -lt 60 ]; then
@@ -310,5 +384,5 @@ while true; do
     fi
 
     log_status "Regulaerer Timer-Wakeup."
-    sleep 3
+    sleep 2
 done

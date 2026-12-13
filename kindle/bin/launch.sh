@@ -12,7 +12,6 @@ fi
 
 killall mensa.sh mensa_sim.sh wget ntpd rtcwake >/dev/null 2>&1
 
-# Warten bis eine vorherige Instanz inkl. cleanup() sauber beendet ist (max. 5 Sek.)
 i=0
 while [ $i -lt 5 ]; do
     if [ ! -f "$PID_FILE" ]; then
@@ -26,4 +25,4 @@ while [ $i -lt 5 ]; do
     i=$((i + 1))
 done
 
-"$BASE_DIR/mensa.sh" > "$BASE_DIR/log.txt" 2>&1 &
+"$BASE_DIR/mensa.sh" tagesmensa > "$BASE_DIR/log.txt" 2>&1 &

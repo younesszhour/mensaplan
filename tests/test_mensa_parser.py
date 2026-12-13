@@ -6,9 +6,12 @@ from mensa_parser import (
     DayMenu,
     Dish,
     build_day_html,
+    build_moritz_html,
     clean_meal_text,
     load_embedded_font_css,
+    parse_moritz_menu,
     parse_week_menu,
+    validate_moritz_menu,
     validate_week_menu,
 )
 
@@ -83,6 +86,36 @@ SAMPLE_LIVE_HTML = """<!DOCTYPE html>
 </html>
 """
 
+SAMPLE_MORITZ_HTML = """<!DOCTYPE html>
+<html lang="de">
+<body>
+  <div class="speiseplan speiseplan-moritz">
+    <div class="moritz-grid">
+      <div class="moritz-card moritz-card--image"></div>
+      <div class="moritz-card">
+        <div class="moritz-card__body">
+          <h2 class="moritz-card__date">Montag, 14.12.2026</h2>
+          <h3 class="moritz-card__title">Gebackene Köstlichkeiten</h3>
+          <p class="moritz-card__desc">Fisch- o. Chicken-Nuggets<sup>30a, 36</sup>, Gemüsekroketten + Dips</p>
+          <p class="moritz-card__hinweis">mit + ohne Fleisch oder vegan</p>
+          <pre class="moritz-card__price">5,00 Euro für Studierende</pre>
+        </div>
+      </div>
+      <div class="moritz-card">
+        <div class="moritz-card__body">
+          <h2 class="moritz-card__date">Freitag, 18.12.2026</h2>
+          <h3 class="moritz-card__title">Winter-Closing &amp; Finale</h3>
+          <p class="moritz-card__desc">Bratwurst, Hähnchen, Pizzaecken und Co.</p>
+          <p class="moritz-card__hinweis">mit + ohne Fleisch oder vegan</p>
+          <pre class="moritz-card__price">5,00 Euro für Studierende</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+"""
+
 
 class MensaParserTests(unittest.TestCase):
     def test_parse_filters_static_stations_and_normalizes_labels(self) -> None:
@@ -96,13 +129,11 @@ class MensaParserTests(unittest.TestCase):
             mon.dishes[0].meal,
             "Linseneintopf mit Wurzelgemüse & Baguette -ohne Baguette glutenfrei-",
         )
-        # "(ohne Knoblauch)" muss erhalten bleiben, "(1, 3, 30a)" und Beilagen-Zusatz müssen verschwinden
         self.assertEqual(
             mon.dishes[1].meal,
             "Gebackene Falafelbällchen (ohne Knoblauch)",
         )
 
-        # Samstag hat nur 1 echtes Gericht; Salate und noodle do dürfen NICHT nachrücken
         sat = week["Samstag"]
         self.assertEqual(sat.date_label, "19.12.")
         self.assertEqual(len(sat.dishes), 1)
@@ -135,6 +166,38 @@ class MensaParserTests(unittest.TestCase):
         rendered = build_day_html(menu, font_css)
         self.assertIn("Mac &amp; Cheese &lt;Spezial&gt;", rendered)
         self.assertIn("ZENTRALMENSA &middot; 14.12.", rendered)
+
+    def test_parse_moritz_menu_strips_sup_and_ignores_prices_and_image_card(self) -> None:
+        moritz = parse_moritz_menu(SAMPLE_MORITZ_HTML)
+        validate_moritz_menu(SAMPLE_MORITZ_HTML, moritz)
+
+        self.assertEqual(len(moritz.entries), 2)
+        self.assertEqual(moritz.date_range_label, "14.12. – 18.12.")
+        self.assertEqual(moritz.entries[0].day_name, "Montag")
+        self.assertEqual(moritz.entries[0].date_label, "14.12.")
+        self.assertEqual(moritz.entries[0].title, "Gebackene Köstlichkeiten")
+        self.assertEqual(
+            moritz.entries[0].description,
+            "Fisch- o. Chicken-Nuggets, Gemüsekroketten + Dips",
+        )
+
+        font_css = load_embedded_font_css()
+        rendered = build_moritz_html(moritz, font_css)
+        self.assertIn('<div class="bleed-header">MORITZ</div>', rendered)
+        self.assertIn("MORITZ &middot; 14.12. – 18.12.", rendered)
+        self.assertIn("Winter-Closing &amp; Finale:", rendered)
+        self.assertNotIn("5,00 Euro", rendered)
+
+    def test_validate_moritz_allows_pause_with_container_but_rejects_missing_container(self) -> None:
+        pause_html = "<html><body><div class='speiseplan speiseplan-moritz'><div class='moritz-grid'></div></div></body></html>"
+        pause_menu = parse_moritz_menu(pause_html)
+        self.assertEqual(len(pause_menu.entries), 0)
+        validate_moritz_menu(pause_html, pause_menu)
+
+        broken_html = "<html><body><div>Neues Layout</div></body></html>"
+        broken_menu = parse_moritz_menu(broken_html)
+        with self.assertRaises(ValueError):
+            validate_moritz_menu(broken_html, broken_menu)
 
 
 if __name__ == "__main__":

@@ -1,18 +1,22 @@
 #!/bin/sh
 
+MODE="${1:-tagesmensa}"
+if [ "$MODE" != "abendmensa" ]; then
+    MODE="tagesmensa"
+fi
+
 BASE_DIR="/mnt/us/extensions/mensaplan"
 IMG_DIR="$BASE_DIR/images"
 PID_FILE="/tmp/mensa_display.pid"
 NTP_CONF="/tmp/mensa_ntp.conf"
 REPO_URL="https://raw.githubusercontent.com/younesszhour/mensaplan/images"
 WAKE_BUFFER=10
+MAX_RTC_SLEEP=86400
 
 mkdir -p "$IMG_DIR"
 echo "$$" > "$PID_FILE"
 
 # --- SIMULATOR-INITIALISIERUNG ---
-# sim_time: Sekunden seit Montag 00:00:00
-# Start bei Sonntag 00:00:00 (6 * 86400 = 518400)
 sim_time=518400
 last_sim_sync=-999999
 sync_pending=0
@@ -28,7 +32,7 @@ get_sim_date() {
 }
 
 log_status() {
-    echo "$(date +'%Y-%m-%d %H:%M:%S'): $1"
+    echo "$(date +'%Y-%m-%d %H:%M:%S') [$MODE]: $1"
 }
 
 log_sim_status() {
@@ -84,6 +88,7 @@ EOF
 }
 
 download_images() {
+    screen_dirty=1
     log_status "Starte Download-Prozess..."
     if ! wifi_ctrl on; then
         eips 10 14 "Kein WLAN!"
@@ -96,7 +101,15 @@ download_images() {
     ts=$(date +%s)
     success_count=0
 
-    for img in montag.png dienstag.png mittwoch.png donnerstag.png freitag.png samstag.png wochenende.png; do
+    if [ "$MODE" = "abendmensa" ]; then
+        img_list="abendmensa.png wochenende.png"
+        expected_count=2
+    else
+        img_list="montag.png dienstag.png mittwoch.png donnerstag.png freitag.png samstag.png wochenende.png"
+        expected_count=7
+    fi
+
+    for img in $img_list; do
         tmp_file="$IMG_DIR/${img}.tmp"
         rm -f "$tmp_file"
         wget --user-agent="Mozilla/5.0" --timeout=30 --tries=3 --no-check-certificate -O "$tmp_file" "${REPO_URL}/${img}?t=${ts}"
@@ -115,7 +128,7 @@ download_images() {
 
     wifi_ctrl off
 
-    if [ "$success_count" -eq 7 ]; then
+    if [ "$success_count" -eq "$expected_count" ]; then
         eips 10 14 "Download erfolgreich."
         sleep 2
         return 0
@@ -140,6 +153,19 @@ show_image() {
 get_current_target_image() {
     day=$sim_day
     hour=$sim_hour
+
+    if [ "$MODE" = "abendmensa" ]; then
+        if [ "$day" -eq 7 ]; then
+            if [ "$hour" -ge 6 ]; then echo "abendmensa.png"; else echo "wochenende.png"; fi
+        elif [ "$day" -eq 6 ]; then
+            echo "wochenende.png"
+        elif [ "$day" -eq 5 ] && [ "$hour" -ge 21 ]; then
+            echo "wochenende.png"
+        else
+            echo "abendmensa.png"
+        fi
+        return
+    fi
 
     if [ "$day" -eq 7 ]; then
         if [ "$hour" -ge 6 ]; then echo "montag.png"; else echo "wochenende.png"; fi
@@ -169,6 +195,24 @@ get_current_target_image() {
 
 calc_standard_sleep() {
     curr_sec=$((sim_hour * 3600 + sim_min * 60 + sim_sec))
+
+    if [ "$MODE" = "abendmensa" ]; then
+        if [ "$sim_day" -eq 7 ] && [ "$sim_hour" -lt 6 ]; then
+            echo $((6 * 3600 - curr_sec + WAKE_BUFFER))
+        elif [ "$sim_day" -eq 6 ]; then
+            echo $((86400 - curr_sec + 6 * 3600 + WAKE_BUFFER))
+        elif [ "$sim_day" -eq 5 ] && [ "$sim_hour" -ge 21 ]; then
+            echo $((86400 - curr_sec + 86400 + 6 * 3600 + WAKE_BUFFER))
+        elif [ "$sim_day" -eq 7 ]; then
+            echo $((86400 - curr_sec + 4 * 86400 + 21 * 3600 + WAKE_BUFFER))
+        elif [ "$sim_day" -eq 5 ]; then
+            echo $((21 * 3600 - curr_sec + WAKE_BUFFER))
+        else
+            rem_days=$((4 - sim_day))
+            echo $((86400 - curr_sec + rem_days * 86400 + 21 * 3600 + WAKE_BUFFER))
+        fi
+        return
+    fi
 
     if [ "$sim_day" -eq 6 ] && [ "$sim_hour" -ge 15 ]; then
         rem_sat=$((86400 - curr_sec))
@@ -202,7 +246,10 @@ lipc-set-prop com.lab126.pmond stop blanket >/dev/null 2>&1
 light_off
 wifi_ctrl off
 eips -c
-eips 10 10 "MENSA SIMULATOR V3.0"
+eips 10 10 "MENSA SIMULATOR V3.1"
+
+screen_dirty=1
+last_shown_img=""
 
 log_status "Initialer Download bei Simulator-Start..."
 download_images
@@ -224,16 +271,26 @@ while true; do
     fi
 
     current_img=$(get_current_target_image)
-    log_sim_status "Zeige Bild: $current_img"
-    show_image "$current_img"
+    if [ "$screen_dirty" -eq 1 ] || [ "$current_img" != "$last_shown_img" ]; then
+        log_sim_status "Zeige Bild: $current_img"
+        show_image "$current_img"
+        last_shown_img="$current_img"
+        screen_dirty=0
+    else
+        log_sim_status "Bild unveraendert ($current_img), kein Refresh"
+    fi
 
     curr_sec=$((sim_hour * 3600 + sim_min * 60 + sim_sec))
     if [ "$sync_pending" -eq 1 ] && [ "$sim_day" -eq 7 ] && [ "$sim_hour" -ge 6 ] && [ "$sim_hour" -lt 15 ]; then
         sleep_seconds=3600
-    elif [ "$sync_pending" -eq 0 ] && [ "$sim_day" -eq 7 ] && [ "$sim_hour" -ge 6 ]; then
+    elif [ "$MODE" = "tagesmensa" ] && [ "$sync_pending" -eq 0 ] && [ "$sim_day" -eq 7 ] && [ "$sim_hour" -ge 6 ]; then
         sleep_seconds=$((86400 - curr_sec + 15 * 3600 + WAKE_BUFFER))
     else
         sleep_seconds=$(calc_standard_sleep)
+    fi
+
+    if [ -n "$sleep_seconds" ] && [ "$sleep_seconds" -gt "$MAX_RTC_SLEEP" ]; then
+        sleep_seconds=$MAX_RTC_SLEEP
     fi
 
     if [ -z "$sleep_seconds" ] || [ "$sleep_seconds" -lt 60 ]; then
@@ -249,7 +306,6 @@ while true; do
     time_after_sleep=$(date +%s)
     elapsed=$((time_after_sleep - time_before_sleep))
 
-    # Tatsaechlichen berechneten Zielsprung voranschreiten, damit 06:00- und 15:00-Wechsel exakt geprueft werden
     sim_time=$((sim_time + sleep_seconds))
 
     threshold=$((real_sleep - 2))

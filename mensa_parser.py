@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import argparse
 import base64
+import copy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import html
 import io
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -26,6 +26,9 @@ if TYPE_CHECKING:
 
 # --- KONFIGURATION ---
 MENSA_URL = "https://www.studierendenwerk-kassel.de/speiseplaene/zentralmensa-arnold-bode-strasse"
+MORITZ_URL = "https://www.studierendenwerk-kassel.de/nc/mensahoppergoesmoritz"
+MORITZ_FILENAME = "abendmensa.png"
+
 ROOT_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_DIR = ROOT_DIR / "images"
 FONTS_DIR = ROOT_DIR / "assets" / "fonts"
@@ -34,6 +37,7 @@ WEEKEND_TEMPLATE_PATH = ROOT_DIR / "assets" / "wochenende_template.png"
 VIEWPORT_WIDTH = 1448
 VIEWPORT_HEIGHT = 1072
 MAX_DISHES_PER_DAY = 3
+MAX_MORITZ_DAYS = 5
 
 DAYS_MAPPING: dict[str, str] = {
     "Montag": "montag.png",
@@ -52,6 +56,8 @@ DAY_METRICS: dict[str, dict[str, int]] = {
     "Freitag": {"size": 240, "top": -15, "left": -10},
     "Samstag": {"size": 240, "top": -15, "left": -10},
 }
+
+MORITZ_HEADER_METRICS: dict[str, int] = {"size": 240, "top": -15, "left": -10}
 
 # Erkennt Hauptgerichte wie "Essen 1", "Essen 2", "Essen 3" (bzw. historisch "Essen A/B/C")
 MAIN_MEAL_HEADING_RE = re.compile(r"^(Essen\s+(?:[1-9]|[A-Z]))\b", re.IGNORECASE)
@@ -75,7 +81,11 @@ REDUNDANT_SIDEDISH_RE = re.compile(
     r",?\s*dazu eine frei wählbare Beilage aus der Vitrine",
     re.IGNORECASE,
 )
-DATE_EXTRACT_RE = re.compile(r"\b(\d{1,2}\.\d{1,2}\.(?:\d{2,4})?)")
+DATE_EXTRACT_RE = re.compile(r"\b(\d{1,2}\.\d{1,2}\.)(?:\d{2,4})?")
+WEEKDAY_EXTRACT_RE = re.compile(
+    r"\b(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag)\b",
+    re.IGNORECASE,
+)
 
 CLOSURE_KEYWORDS = (
     "mensa geschlossen",
@@ -87,26 +97,32 @@ CLOSURE_KEYWORDS = (
     "keine speisepläne",
 )
 
-FIT_CONTENT_JS = """
-async () => {
+
+def make_fit_content_js(initial_size: int = 52, min_size: int = 34) -> str:
+    return f"""
+async () => {{
     await document.fonts.ready;
     const content = document.querySelector('.content');
     const meals = Array.from(document.querySelectorAll('.meal-text'));
-    if (!content || meals.length === 0) {
-        return { fontSize: 52, scaled: false };
-    }
-    let size = 52;
+    if (!content || meals.length === 0) {{
+        return {{ fontSize: {initial_size}, scaled: false }};
+    }}
+    let size = {initial_size};
     let scaled = false;
-    while (content.scrollHeight > content.clientHeight && size > 34) {
+    while (content.scrollHeight > content.clientHeight && size > {min_size}) {{
         size -= 2;
         scaled = true;
-        for (const el of meals) {
+        for (const el of meals) {{
             el.style.fontSize = size + 'px';
-        }
-    }
-    return { fontSize: size, scaled };
-}
+        }}
+    }}
+    return {{ fontSize: size, scaled }};
+}}
 """
+
+
+FIT_CONTENT_JS = make_fit_content_js(52, 34)
+FIT_MORITZ_JS = make_fit_content_js(36, 22)
 
 
 @dataclass
@@ -120,6 +136,28 @@ class DayMenu:
     day_name: str
     date_label: str = ""
     dishes: list[Dish] = field(default_factory=list)
+
+
+@dataclass
+class MoritzEntry:
+    day_name: str
+    date_label: str
+    title: str
+    description: str
+
+
+@dataclass
+class MoritzWeekMenu:
+    entries: list[MoritzEntry] = field(default_factory=list)
+
+    @property
+    def date_range_label(self) -> str:
+        dates = [e.date_label for e in self.entries if e.date_label]
+        if not dates:
+            return ""
+        if len(dates) == 1 or dates[0] == dates[-1]:
+            return dates[0]
+        return f"{dates[0]} – {dates[-1]}"
 
 
 def load_embedded_font_css(fonts_dir: Path = FONTS_DIR) -> str:
@@ -159,7 +197,7 @@ def load_embedded_font_css(fonts_dir: Path = FONTS_DIR) -> str:
 
 
 def fetch_mensa_html(url: str = MENSA_URL, timeout: int = 15) -> str:
-    """Ruft die Speiseplan-Webseite mit automatischem Retry bei transienten Fehlern ab."""
+    """Ruft eine Speiseplan-Webseite mit automatischem Retry bei transienten Fehlern ab."""
     session = requests.Session()
     retry = Retry(
         total=3,
@@ -192,11 +230,12 @@ def clean_meal_text(raw_text: str) -> str:
     collapsed = " ".join(raw_text.split())
     cleaned = ADDITIVE_PARENS_RE.sub("", collapsed)
     cleaned = REDUNDANT_SIDEDISH_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+([,.;:!?])", r"\1", cleaned)
     return " ".join(cleaned.split()).strip(" ,")
 
 
-def _extract_date_label(day_div, day_name: str) -> str:
-    """Extrahiert das Tagesdatum (z. B. '14.12.') aus der Tagesüberschrift in div.tab_<Tag>."""
+def _extract_date_label(day_div: Any, day_name: str) -> str:
+    """Extrahiert das kurze Tagesdatum (z. B. '14.12.') aus der Tagesüberschrift in div.tab_<Tag>."""
     for heading in day_div.find_all(["h2", "h3", "h4"], recursive=False):
         txt = " ".join(heading.get_text(" ", strip=True).split())
         if day_name.lower() in txt.lower():
@@ -206,7 +245,7 @@ def _extract_date_label(day_div, day_name: str) -> str:
     return ""
 
 
-def _classify_heading(item, day_name: str) -> str | None:
+def _classify_heading(item: Any, day_name: str) -> str | None:
     """
     Prüft, ob ein <li>-Eintrag ein anzuzeigendes Tagesgericht ist, und gibt das Label zurück
     (z. B. 'ESSEN 1', 'ESSEN 2', 'ESSEN 3') oder None für Dauerstationen (Salate, noodle do, ...).
@@ -222,10 +261,8 @@ def _classify_heading(item, day_name: str) -> str | None:
     if match:
         return " ".join(match.group(1).upper().split())
 
-    # Fallback für echte Aktions-/Tagesgerichte, die im HTML mit li.tab_<Wochentag> markiert sind
     li_classes = item.get("class") or []
     if f"tab_{day_name}" in li_classes and raw_head:
-        # Entferne nachgelagerte Ernährungszusätze wie "(Vegan)" / "(Fleischlos)"
         base = re.sub(r"\s*\((?:vegan|fleischlos|vegetarisch)\)\s*$", "", raw_head, flags=re.IGNORECASE)
         return " ".join(base.upper().split()) or "ESSEN"
 
@@ -273,7 +310,7 @@ def parse_week_menu(html_text: str) -> dict[str, DayMenu]:
 
 
 def validate_week_menu(html_text: str, week_menu: Mapping[str, DayMenu], allow_empty: bool = False) -> None:
-    """Verhindert stilles Überschreiben gültiger Pläne, falls die Website ihr HTML ändert."""
+    """Verhindert stilles Überschreiben gültiger Pläne, falls die Zentralmensa-Website ihr HTML ändert."""
     total_dishes = sum(len(day.dishes) for day in week_menu.values())
     if total_dishes > 0 or allow_empty:
         return
@@ -290,8 +327,63 @@ def validate_week_menu(html_text: str, week_menu: Mapping[str, DayMenu], allow_e
         )
 
 
+def parse_moritz_menu(html_text: str) -> MoritzWeekMenu:
+    """Parst das wöchentliche Abendangebot ('Das Moritz', Mo–Fr)."""
+    soup = BeautifulSoup(html_text, "html.parser")
+    container = soup.find("div", class_="speiseplan-moritz")
+    if not container:
+        return MoritzWeekMenu()
+
+    entries: list[MoritzEntry] = []
+    for body in container.select(".moritz-card__body"):
+        date_el = body.find(class_="moritz-card__date")
+        title_el = body.find(class_="moritz-card__title")
+        desc_el = body.find(class_="moritz-card__desc")
+
+        raw_date = " ".join(date_el.get_text(" ", strip=True).split()) if date_el else ""
+        day_match = WEEKDAY_EXTRACT_RE.search(raw_date)
+        date_match = DATE_EXTRACT_RE.search(raw_date)
+        day_name = day_match.group(1).capitalize() if day_match else (raw_date or "Tag")
+        date_label = date_match.group(1) if date_match else ""
+
+        title = clean_meal_text(title_el.get_text(" ", strip=True)) if title_el else ""
+
+        description = ""
+        if desc_el:
+            # Zusatzstoffe stehen laut Moritz-Template ggf. als <sup> direkt im Beschreibungstext
+            desc_clone = copy.copy(desc_el)
+            for sup in desc_clone.find_all("sup"):
+                sup.decompose()
+            description = clean_meal_text(desc_clone.get_text(" ", strip=True))
+
+        if title or description:
+            entries.append(
+                MoritzEntry(
+                    day_name=day_name,
+                    date_label=date_label,
+                    title=title,
+                    description=description,
+                )
+            )
+
+    return MoritzWeekMenu(entries=entries[:MAX_MORITZ_DAYS])
+
+
+def validate_moritz_menu(html_text: str, moritz_menu: MoritzWeekMenu, allow_empty: bool = False) -> None:
+    """Prüft, ob die erwartete Moritz-Containerstruktur im HTML vorhanden ist (0 Karten in Ferien sind erlaubt)."""
+    if len(moritz_menu.entries) > 0 or allow_empty:
+        return
+
+    soup = BeautifulSoup(html_text, "html.parser")
+    if soup.find("div", class_="speiseplan-moritz") is None:
+        raise ValueError(
+            "Container 'speiseplan-moritz' fehlt und 0 Abendgerichte gefunden – "
+            "vermutlich HTML-Strukturänderung auf der Moritz-Seite."
+        )
+
+
 def build_day_html(day_menu: DayMenu, font_css: str) -> str:
-    """Erzeugt das vollständige HTML-Dokument für einen Wochentag (mit Escaping & Datums-Footer)."""
+    """Erzeugt das vollständige HTML-Dokument für einen Wochentag der Zentralmensa."""
     metrics = DAY_METRICS.get(day_menu.day_name, {"size": 230, "top": -14, "left": -10})
     safe_day = html.escape(day_menu.day_name)
     footer_text = (
@@ -427,6 +519,157 @@ def build_day_html(day_menu: DayMenu, font_css: str) -> str:
 """
 
 
+def build_moritz_html(moritz_menu: MoritzWeekMenu, font_css: str) -> str:
+    """Erzeugt das minimale 1-Seiten-Wochenlayout für die Abendmensa ('MORITZ', Mo–Fr)."""
+    metrics = MORITZ_HEADER_METRICS
+    date_range = moritz_menu.date_range_label
+    footer_text = f"MORITZ &middot; {html.escape(date_range)}" if date_range else "MORITZ"
+
+    if not moritz_menu.entries:
+        entries_html = (
+            '<div class="empty-message">Derzeit kein Abendangebot verfügbar oder Pause.</div>'
+        )
+    else:
+        blocks = []
+        for entry in moritz_menu.entries[:MAX_MORITZ_DAYS]:
+            label_raw = (
+                f"{entry.day_name} · {entry.date_label}"
+                if entry.date_label
+                else entry.day_name
+            )
+            safe_label = html.escape(label_raw)
+            safe_title = html.escape(entry.title)
+            safe_desc = html.escape(entry.description)
+
+            if safe_title and safe_desc:
+                meal_inner = f'<span class="meal-title">{safe_title}:</span> {safe_desc}'
+            elif safe_title:
+                meal_inner = f'<span class="meal-title">{safe_title}</span>'
+            else:
+                meal_inner = safe_desc
+
+            blocks.append(
+                f"""
+                <div class="dish-block">
+                    <div class="label">{safe_label}</div>
+                    <p class="meal-text">{meal_inner}</p>
+                </div>
+                """
+            )
+        entries_html = "\n".join(blocks)
+
+    return f"""<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <style>
+        {font_css}
+
+        body {{
+            margin: 0;
+            padding: 0;
+            width: {VIEWPORT_WIDTH}px;
+            height: {VIEWPORT_HEIGHT}px;
+            background-color: #ffffff;
+            color: #111111;
+            font-family: 'Outfit', -apple-system, sans-serif;
+            display: flex;
+            flex-direction: column;
+            box-sizing: border-box;
+            position: relative;
+            overflow: hidden;
+        }}
+
+        .bleed-header {{
+            position: absolute;
+            top: {metrics['top']}px;
+            left: {metrics['left']}px;
+            font-size: {metrics['size']}px;
+            font-weight: 800;
+            color: #e5e5e5;
+            letter-spacing: -10px;
+            line-height: 0.8;
+            text-transform: uppercase;
+            margin: 0;
+            padding: 0;
+            z-index: 1;
+            user-select: none;
+        }}
+
+        .content {{
+            position: relative;
+            z-index: 2;
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-evenly;
+            gap: 10px;
+            padding: 170px 90px 56px 90px;
+            box-sizing: border-box;
+            overflow: hidden;
+        }}
+
+        .footer-tag {{
+            position: absolute;
+            bottom: 15px;
+            left: 90px;
+            right: 90px;
+            text-align: center;
+            font-size: 22px;
+            font-weight: 400;
+            color: #666666;
+            text-transform: uppercase;
+            letter-spacing: 6px;
+            z-index: 2;
+        }}
+
+        .dish-block {{
+            display: flex;
+            flex-direction: column;
+        }}
+
+        .label {{
+            font-size: 23px;
+            font-weight: 300;
+            color: #555555;
+            text-transform: uppercase;
+            letter-spacing: 3px;
+            margin-bottom: 4px;
+        }}
+
+        .meal-text {{
+            font-size: 36px;
+            font-weight: 400;
+            line-height: 1.28;
+            margin: 0;
+            color: #000000;
+        }}
+
+        .meal-title {{
+            font-weight: 600;
+        }}
+
+        .empty-message {{
+            font-size: 50px;
+            font-weight: 400;
+            text-align: center;
+            margin-top: 120px;
+            color: #444444;
+        }}
+    </style>
+</head>
+<body>
+    <div class="bleed-header">MORITZ</div>
+    <div class="content">
+        {entries_html}
+    </div>
+    <div class="footer-tag">{footer_text}</div>
+</body>
+</html>
+"""
+
+
 def _save_rotated_grayscale_png(screenshot_bytes: bytes, output_path: Path) -> None:
     """Rotiert 1448x1072 um 90 Grad auf 1072x1448 (Kindle-Framebuffer) in 8-Bit-Graustufen (L)."""
     with Image.open(io.BytesIO(screenshot_bytes)) as img:
@@ -435,10 +678,14 @@ def _save_rotated_grayscale_png(screenshot_bytes: bytes, output_path: Path) -> N
         grayscale.save(output_path, format="PNG", optimize=True)
 
 
-def _render_day_on_page(page: Page, day_menu: DayMenu, font_css: str, output_path: Path) -> dict[str, int | bool]:
-    html_doc = build_day_html(day_menu, font_css)
+def _render_html_on_page(
+    page: Page,
+    html_doc: str,
+    fit_js: str,
+    output_path: Path,
+) -> dict[str, int | bool]:
     page.set_content(html_doc, wait_until="domcontentloaded")
-    fit_info = page.evaluate(FIT_CONTENT_JS)
+    fit_info = page.evaluate(fit_js)
     screenshot_bytes = page.screenshot(type="png")
     _save_rotated_grayscale_png(screenshot_bytes, output_path)
     return fit_info
@@ -489,17 +736,23 @@ def _prepare_weekend_image(
     return output_path
 
 
-def write_metadata(output_dir: Path, week_menu: Mapping[str, DayMenu]) -> Path:
+def write_metadata(
+    output_dir: Path,
+    week_menu: Mapping[str, DayMenu],
+    moritz_menu: MoritzWeekMenu | None = None,
+) -> Path:
     """Schreibt meta.json mit Zeitstempel, Tagesdaten, Gerichteanzahl und Bild-Prüfsummen."""
     hashes: dict[str, str] = {}
-    for png_name in [*DAYS_MAPPING.values(), "wochenende.png"]:
+    all_pngs = [*DAYS_MAPPING.values(), "wochenende.png", MORITZ_FILENAME]
+    for png_name in all_pngs:
         p = output_dir / png_name
         if p.is_file():
             hashes[png_name] = hashlib.sha256(p.read_bytes()).hexdigest()
 
-    meta = {
+    meta: dict[str, Any] = {
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source_url": MENSA_URL,
+        "moritz_url": MORITZ_URL,
         "days": {
             day: {
                 "date": menu.date_label,
@@ -507,6 +760,14 @@ def write_metadata(output_dir: Path, week_menu: Mapping[str, DayMenu]) -> Path:
                 "categories": [d.category for d in menu.dishes],
             }
             for day, menu in week_menu.items()
+        },
+        "moritz": {
+            "date_range": moritz_menu.date_range_label if moritz_menu else "",
+            "day_count": len(moritz_menu.entries) if moritz_menu else 0,
+            "days": [
+                {"day": e.day_name, "date": e.date_label, "title": e.title}
+                for e in (moritz_menu.entries if moritz_menu else [])
+            ],
         },
         "sha256": hashes,
     }
@@ -517,10 +778,11 @@ def write_metadata(output_dir: Path, week_menu: Mapping[str, DayMenu]) -> Path:
 
 def render_week_images(
     week_menu: Mapping[str, DayMenu],
+    moritz_menu: MoritzWeekMenu | None = None,
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     template_path: Path = WEEKEND_TEMPLATE_PATH,
 ) -> Path:
-    """Rendert alle Tagesbilder in einer einzigen gemeinsamen Chromium-Instanz."""
+    """Rendert alle Tagesbilder + Abendmensa in einer einzigen gemeinsamen Chromium-Instanz."""
     from playwright.sync_api import sync_playwright
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -533,7 +795,12 @@ def render_week_images(
             for day_name, filename in DAYS_MAPPING.items():
                 day_menu = week_menu.get(day_name, DayMenu(day_name=day_name))
                 output_path = output_dir / filename
-                fit_info = _render_day_on_page(page, day_menu, font_css, output_path)
+                fit_info = _render_html_on_page(
+                    page,
+                    build_day_html(day_menu, font_css),
+                    FIT_CONTENT_JS,
+                    output_path,
+                )
                 scale_note = (
                     f" [Überlaufschutz: {fit_info['fontSize']}px]"
                     if fit_info.get("scaled")
@@ -544,11 +811,29 @@ def render_week_images(
                     f"({len(day_menu.dishes)} Gerichte, Datum: {day_menu.date_label or '-'}){scale_note}"
                 )
 
+            if moritz_menu is not None:
+                moritz_path = output_dir / MORITZ_FILENAME
+                fit_moritz = _render_html_on_page(
+                    page,
+                    build_moritz_html(moritz_menu, font_css),
+                    FIT_MORITZ_JS,
+                    moritz_path,
+                )
+                scale_note = (
+                    f" [Überlaufschutz: {fit_moritz['fontSize']}px]"
+                    if fit_moritz.get("scaled")
+                    else ""
+                )
+                print(
+                    f"Erstellt: {moritz_path} "
+                    f"({len(moritz_menu.entries)} Abendtage, Zeitraum: {moritz_menu.date_range_label or '-'}){scale_note}"
+                )
+
             _prepare_weekend_image(page, font_css, output_dir, template_path=template_path)
         finally:
             browser.close()
 
-    meta_path = write_metadata(output_dir, week_menu)
+    meta_path = write_metadata(output_dir, week_menu, moritz_menu=moritz_menu)
     print(f"Metadaten geschrieben: {meta_path}")
     return meta_path
 
@@ -565,7 +850,13 @@ def main(argv: list[str] | None = None) -> int:
         "--html-file",
         type=Path,
         default=None,
-        help="Optional: Lokale HTML-Datei statt Live-Abruf verwenden (für Offline-Tests)",
+        help="Optional: Lokale HTML-Datei für Zentralmensa statt Live-Abruf",
+    )
+    parser.add_argument(
+        "--moritz-html-file",
+        type=Path,
+        default=None,
+        help="Optional: Lokale HTML-Datei für Moritz-Abendmensa statt Live-Abruf",
     )
     parser.add_argument(
         "--allow-empty",
@@ -576,15 +867,26 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.html_file:
-            print(f"Lese lokale HTML-Datei: {args.html_file}")
+            print(f"Lese lokale HTML-Datei (Zentralmensa): {args.html_file}")
             html_text = args.html_file.read_text(encoding="utf-8")
         else:
-            print(f"Rufe Mensa-Daten ab: {MENSA_URL}")
+            print(f"Rufe Zentralmensa-Daten ab: {MENSA_URL}")
             html_text = fetch_mensa_html(MENSA_URL)
 
         week_menu = parse_week_menu(html_text)
         validate_week_menu(html_text, week_menu, allow_empty=args.allow_empty)
-        render_week_images(week_menu, output_dir=args.output_dir)
+
+        if args.moritz_html_file:
+            print(f"Lese lokale HTML-Datei (Moritz): {args.moritz_html_file}")
+            moritz_html = args.moritz_html_file.read_text(encoding="utf-8")
+        else:
+            print(f"Rufe Abendmensa-Daten (Moritz) ab: {MORITZ_URL}")
+            moritz_html = fetch_mensa_html(MORITZ_URL)
+
+        moritz_menu = parse_moritz_menu(moritz_html)
+        validate_moritz_menu(moritz_html, moritz_menu, allow_empty=args.allow_empty)
+
+        render_week_images(week_menu, moritz_menu=moritz_menu, output_dir=args.output_dir)
     except Exception as exc:
         print(f"FEHLER: {exc}", file=sys.stderr)
         return 1
