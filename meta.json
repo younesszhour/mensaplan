@@ -1,0 +1,100 @@
+{
+  "generated_at_utc": "2026-12-13T17:07:53Z",
+  "source_url": "https://www.studierendenwerk-kassel.de/speiseplaene/zentralmensa-arnold-bode-strasse",
+  "moritz_url": "https://www.studierendenwerk-kassel.de/nc/mensahoppergoesmoritz",
+  "days": {
+    "Montag": {
+      "date": "14.12.",
+      "dish_count": 3,
+      "categories": [
+        "ESSEN 1",
+        "ESSEN 2",
+        "ESSEN 3"
+      ]
+    },
+    "Dienstag": {
+      "date": "15.12.",
+      "dish_count": 3,
+      "categories": [
+        "ESSEN 1",
+        "ESSEN 2",
+        "ESSEN 3"
+      ]
+    },
+    "Mittwoch": {
+      "date": "16.12.",
+      "dish_count": 3,
+      "categories": [
+        "ESSEN 1",
+        "ESSEN 2",
+        "ESSEN 3"
+      ]
+    },
+    "Donnerstag": {
+      "date": "17.12.",
+      "dish_count": 3,
+      "categories": [
+        "ESSEN 1",
+        "ESSEN 2",
+        "ESSEN 3"
+      ]
+    },
+    "Freitag": {
+      "date": "18.12.",
+      "dish_count": 3,
+      "categories": [
+        "ESSEN 1",
+        "ESSEN 2",
+        "ESSEN 3"
+      ]
+    },
+    "Samstag": {
+      "date": "19.12.",
+      "dish_count": 1,
+      "categories": [
+        "ESSEN 1"
+      ]
+    }
+  },
+  "moritz": {
+    "date_range": "14.12. – 18.12.",
+    "day_count": 5,
+    "days": [
+      {
+        "day": "Montag",
+        "date": "14.12.",
+        "title": "Gebackene Köstlichkeiten"
+      },
+      {
+        "day": "Dienstag",
+        "date": "15.12.",
+        "title": "Burger"
+      },
+      {
+        "day": "Mittwoch",
+        "date": "16.12.",
+        "title": "Asiatischer Style"
+      },
+      {
+        "day": "Donnerstag",
+        "date": "17.12.",
+        "title": "Winter-Spezial"
+      },
+      {
+        "day": "Freitag",
+        "date": "18.12.",
+        "title": "Winter-Closing"
+      }
+    ]
+  },
+  "sha256": {
+    "montag.png": "91f6226b62d063d9cce3b0854efaae49073704ade4011ffcb2d0ead007b9b929",
+    "dienstag.png": "392979fef7af58a0521dcc216f1f601899e50fc0cd7451a327c0f8c1b4c0840a",
+    "mittwoch.png": "7fdbf25314303f58b6793ded6289951b07e4adfece16572efa2bbca8a4cfed9b",
+    "donnerstag.png": "a6f8fba9ec93463b0ce0e6e5adfd5ac54ca65edba4df11cc52a2bde21f2a5930",
+    "freitag.png": "550501709369b139cea2cd707272af17d3fed2a2ab1208b8159830175349f69a",
+    "samstag.png": "f78ab45999174b25b22b362e720bb39e3a1fcee1f0f0636d51103a13da968776",
+    "wochenende.png": "5d7b6bf26f4219945197428174d7b86bb67fcd33632193410cd363b65c6646f6",
+    "abendmensa.png": "8848fae366cc3ec7d9d021e353b6f94e50a593f23a57169b6e87947a615bb06b"
+  }
+}
