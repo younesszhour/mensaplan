@@ -99,7 +99,7 @@ download_images() {
     for img in montag.png dienstag.png mittwoch.png donnerstag.png freitag.png samstag.png wochenende.png; do
         tmp_file="$IMG_DIR/${img}.tmp"
         rm -f "$tmp_file"
-        wget --user-agent="Mozilla/5.0" --timeout=30 --tries=3 --no-check-certificate -O "$tmp_file" "$REPO_URL/$img?t=$ts"
+        wget --user-agent="Mozilla/5.0" --timeout=30 --tries=3 --no-check-certificate -O "$tmp_file" "${REPO_URL}/${img}?t=${ts}"
         if [ $? -eq 0 ] && [ -s "$tmp_file" ]; then
             fsize=$(wc -c < "$tmp_file" 2>/dev/null)
             if [ "${fsize:-0}" -gt 1024 ]; then

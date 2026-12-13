@@ -63,7 +63,7 @@ if ($SyncImages) {
     $Images = @("montag.png", "dienstag.png", "mittwoch.png", "donnerstag.png", "freitag.png", "samstag.png", "wochenende.png")
     $Ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     foreach ($Img in $Images) {
-        $Url = "$ImageBaseUrl/$Img?t=$Ts"
+        $Url = "${ImageBaseUrl}/${Img}?t=${Ts}"
         $OutFile = Join-Path $ImgDir $Img
         Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $OutFile -TimeoutSec 30
         $Len = (Get-Item $OutFile).Length
