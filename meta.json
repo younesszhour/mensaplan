@@ -1,0 +1,78 @@
+{
+  "generated_at_utc": "2026-12-20T04:01:04Z",
+  "source_url": "https://www.studierendenwerk-kassel.de/speiseplaene/zentralmensa-arnold-bode-strasse",
+  "moritz_url": "https://www.studierendenwerk-kassel.de/nc/mensahoppergoesmoritz",
+  "days": {
+    "Montag": {
+      "date": "21.12.",
+      "dish_count": 0,
+      "categories": []
+    },
+    "Dienstag": {
+      "date": "22.12.",
+      "dish_count": 0,
+      "categories": []
+    },
+    "Mittwoch": {
+      "date": "23.12.",
+      "dish_count": 0,
+      "categories": []
+    },
+    "Donnerstag": {
+      "date": "24.12.",
+      "dish_count": 0,
+      "categories": []
+    },
+    "Freitag": {
+      "date": "25.12.",
+      "dish_count": 0,
+      "categories": []
+    },
+    "Samstag": {
+      "date": "26.12.",
+      "dish_count": 0,
+      "categories": []
+    }
+  },
+  "moritz": {
+    "date_range": "21.12. – 25.12.",
+    "day_count": 5,
+    "days": [
+      {
+        "day": "Montag",
+        "date": "21.12.",
+        "title": ""
+      },
+      {
+        "day": "Dienstag",
+        "date": "22.12.",
+        "title": ""
+      },
+      {
+        "day": "Mittwoch",
+        "date": "23.12.",
+        "title": ""
+      },
+      {
+        "day": "Donnerstag",
+        "date": "24.12.",
+        "title": ""
+      },
+      {
+        "day": "Freitag",
+        "date": "25.12.",
+        "title": ""
+      }
+    ]
+  },
+  "sha256": {
+    "montag.png": "a5347aff852665b0bbc148c85760a1f09b05c3cea352f380987f96ffb804762e",
+    "dienstag.png": "2cdbe73704298e60f2eb2a717e43888d091148a39fd809507997fd1d29a5df6e",
+    "mittwoch.png": "45149179470f3e0c1ae70adc0d3bb3f96fb6841c414327d931441111b08e2e72",
+    "donnerstag.png": "bccc97e7041629dc98d03b2c8fcd75c31b61952cec4382a35901fdcc0a1a9906",
+    "freitag.png": "a27c5749286c50fdc0007eee0532d9ccfba7acdaf788c4404e4cf4150c129f74",
+    "samstag.png": "e2dd5ad188ff18557731471333f692a2e72ac5be8296852789db07dea3c20315",
+    "wochenende.png": "5d7b6bf26f4219945197428174d7b86bb67fcd33632193410cd363b65c6646f6",
+    "abendmensa.png": "0ad8528a63f8da42125f1f5668194eb0b513093d90c0dc2c3ca3f4f21b38992f"
+  }
+}
